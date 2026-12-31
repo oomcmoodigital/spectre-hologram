@@ -1,0 +1,517 @@
+diff --git a/app/src/main/java/dev/thomasbuilds/spectre/bridge/HoloBridge.kt b/app/src/main/java/dev/thomasbuilds/spectre/bridge/HoloBridge.kt
+new file mode 100644
+index 0000000..61e0686
+--- /dev/null
++++ b/app/src/main/java/dev/thomasbuilds/spectre/bridge/HoloBridge.kt
+@@ -0,0 +1,323 @@
++package dev.thomasbuilds.spectre.bridge
++
++import android.location.Location
++import dev.thomasbuilds.spectre.model.CellNetworkType
++import dev.thomasbuilds.spectre.model.DetailEntry
++import dev.thomasbuilds.spectre.model.ScanState
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.isActive
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.flow.StateFlow
++import org.json.JSONArray
++import org.json.JSONObject
++import java.io.InputStream
++import java.io.OutputStream
++import java.net.InetAddress
++import java.net.ServerSocket
++import java.net.Socket
++import java.security.MessageDigest
++import java.util.Base64
++import java.util.concurrent.CopyOnWriteArrayList
++
++/**
++ * Streams the live scan state as JSON over a WebSocket bound to the loopback interface only.
++ * Off by default; switched on in Settings. Browsers must come from an allowed origin.
++ */
++class HoloBridge(
++  private val scope: CoroutineScope,
++  private val state: StateFlow<ScanState>,
++  private val location: () -> Location?
++) {
++  private class Client(
++    val socket: Socket
++  ) {
++    private val out: OutputStream = socket.getOutputStream()
++
++    @Synchronized
++    fun send(
++      opcode: Int,
++      payload: ByteArray
++    ) {
++      out.write(0x80 or opcode)
++      when {
++        payload.size < 126 -> out.write(payload.size)
++        payload.size < 65536 -> {
++          out.write(126)
++          out.write(payload.size shr 8)
++          out.write(payload.size and 0xFF)
++        }
++        else -> {
++          out.write(127)
++          for (shift in 56 downTo 0 step 8) out.write((payload.size.toLong() shr shift).toInt() and 0xFF)
++        }
++      }
++      out.write(payload)
++      out.flush()
++    }
++
++    fun close() {
++      runCatching { socket.close() }
++    }
++  }
++
++  private val clients = CopyOnWriteArrayList<Client>()
++
++  @Volatile private var server: ServerSocket? = null
++  private var job: Job? = null
++
++  fun start() {
++    if (job?.isActive == true) return
++    job =
++      scope.launch(Dispatchers.IO) {
++        val ss =
++          runCatching { ServerSocket(PORT, BACKLOG, InetAddress.getByName("127.0.0.1")) }.getOrNull()
++            ?: return@launch
++        server = ss
++        launch { acceptLoop(ss) }
++        try {
++          while (isActive) {
++            delay(INTERVAL_MS)
++            if (clients.isNotEmpty()) broadcast(buildJson())
++          }
++        } finally {
++          runCatching { ss.close() }
++        }
++      }
++  }
++
++  fun stop() {
++    job?.cancel()
++    job = null
++    runCatching { server?.close() }
++    server = null
++    clients.forEach { it.close() }
++    clients.clear()
++  }
++
++  private fun acceptLoop(ss: ServerSocket) {
++    while (!ss.isClosed) {
++      val sock = runCatching { ss.accept() }.getOrNull() ?: break
++      scope.launch(Dispatchers.IO) { serve(sock) }
++    }
++  }
++
++  private fun serve(sock: Socket) {
++    var client: Client? = null
++    try {
++      sock.soTimeout = HANDSHAKE_TIMEOUT_MS
++      val head = readHeaders(sock.getInputStream())
++      val lines = head.split("\r\n")
++      val headers =
++        lines
++          .drop(1)
++          .mapNotNull {
++            val i = it.indexOf(':')
++            if (i > 0) it.substring(0, i).trim().lowercase() to it.substring(i + 1).trim() else null
++          }.toMap()
++      val key = headers["sec-websocket-key"]
++      val allowed =
++        lines.first().startsWith("GET ") &&
++          headers["upgrade"]?.lowercase() == "websocket" &&
++          key != null &&
++          originAllowed(headers["origin"]) &&
++          clients.size < MAX_CLIENTS
++      val out = sock.getOutputStream()
++      if (!allowed) {
++        out.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".toByteArray())
++        out.flush()
++        sock.close()
++        return
++      }
++      val accept =
++        Base64.getEncoder().encodeToString(
++          MessageDigest.getInstance("SHA-1").digest((key + GUID).toByteArray())
++        )
++      out.write(
++        (
++          "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
++            "Sec-WebSocket-Accept: $accept\r\n\r\n"
++        ).toByteArray()
++      )
++      out.flush()
++      sock.soTimeout = 0
++      client = Client(sock).also { clients.add(it) }
++      readFrames(sock.getInputStream(), client)
++    } catch (_: Exception) {
++      // Client went away or sent garbage; drop it.
++    } finally {
++      client?.let { clients.remove(it) }
++      runCatching { sock.close() }
++    }
++  }
++
++  private fun readHeaders(input: InputStream): String {
++    val buf = StringBuilder()
++    while (buf.length < MAX_HEADER_BYTES) {
++      val b = input.read()
++      if (b < 0) break
++      buf.append(b.toChar())
++      if (buf.endsWith("\r\n\r\n")) return buf.toString()
++    }
++    throw IllegalStateException("bad handshake")
++  }
++
++  private fun readFrames(
++    input: InputStream,
++    client: Client
++  ) {
++    fun readFully(n: Int): ByteArray {
++      val data = ByteArray(n)
++      var off = 0
++      while (off < n) {
++        val r = input.read(data, off, n - off)
++        if (r < 0) throw IllegalStateException("closed")
++        off += r
++      }
++      return data
++    }
++    while (true) {
++      val b0 = input.read()
++      val b1 = input.read()
++      if (b0 < 0 || b1 < 0) return
++      val opcode = b0 and 0x0F
++      var len = (b1 and 0x7F).toLong()
++      if (len == 126L) {
++        val e = readFully(2)
++        len = ((e[0].toInt() and 0xFF) shl 8 or (e[1].toInt() and 0xFF)).toLong()
++      } else if (len == 127L) {
++        return // frames this large are never expected from the page
++      }
++      if (len > MAX_FRAME_BYTES) return
++      val mask = if (b1 and 0x80 != 0) readFully(4) else null
++      val payload = readFully(len.toInt())
++      mask?.let { for (i in payload.indices) payload[i] = (payload[i].toInt() xor it[i % 4].toInt()).toByte() }
++      when (opcode) {
++        0x8 -> return
++        0x9 -> client.send(0xA, payload)
++      }
++    }
++  }
++
++  private fun broadcast(json: String) {
++    val bytes = json.toByteArray()
++    clients.forEach { c ->
++      try {
++        c.send(0x1, bytes)
++      } catch (_: Exception) {
++        clients.remove(c)
++        c.close()
++      }
++    }
++  }
++
++  private fun List<DetailEntry>.value(label: String): String? = firstOrNull { it.label == label }?.value
++
++  private fun buildJson(): String {
++    val s = state.value
++    val root = JSONObject()
++    val user = JSONObject()
++    location()?.let {
++      user.put("lat", it.latitude)
++      user.put("lon", it.longitude)
++    }
++    root.put("user", user)
++    root.put("exposureDbm", s.totalDbm)
++    root.put(
++      "sats",
++      JSONArray().apply {
++        s.gnss
++          .filter { it.elevationDeg != 0f || it.azimuthDeg != 0f }
++          .forEach {
++            put(
++              JSONObject()
++                .put("c", it.constellation.name)
++                .put("id", it.svid)
++                .put("az", it.azimuthDeg.toDouble())
++                .put("el", it.elevationDeg.toDouble())
++                .put("cn0", it.cn0DbHz.toDouble())
++                .apply {
++                  if (it.subLatDeg != null && it.subLonDeg != null) {
++                    put("lat", it.subLatDeg)
++                    put("lon", it.subLonDeg)
++                  }
++                }
++            )
++          }
++      }
++    )
++    root.put(
++      "cells",
++      JSONArray().apply {
++        s.cellular.forEach {
++          put(
++            JSONObject()
++              .put(
++                "type",
++                when (it.type) {
++                  CellNetworkType.NR_5G -> "NR"
++                  CellNetworkType.LTE_4G -> "LTE"
++                  CellNetworkType.WCDMA_3G -> "WCDMA"
++                  CellNetworkType.GSM_2G -> "GSM"
++                }
++              ).put("earfcn", it.channelKey ?: "")
++              .put("rsrp", it.dbm)
++              .put("connected", it.isConnected)
++          )
++        }
++      }
++    )
++    // BSSIDs and MAC addresses are deliberately not sent.
++    root.put(
++      "wifi",
++      JSONArray().apply {
++        s.wifi.filter { !it.isStale }.forEach {
++          put(
++            JSONObject()
++              .put("ssid", it.ssid)
++              .put("vendor", it.details.value("Vendor") ?: "")
++              .put("rssi", it.rssi)
++              .put("ch", it.band.label)
++          )
++        }
++      }
++    )
++    root.put(
++      "ble",
++      JSONArray().apply {
++        s.bluetooth.filter { !it.isStale }.forEach {
++          put(
++            JSONObject()
++              .put("name", it.name)
++              .put("vendor", it.details.value("Vendor") ?: it.details.value("Manufacturer") ?: "")
++              .put("rssi", it.rssi)
++          )
++        }
++      }
++    )
++    return root.toString()
++  }
++
++  private fun originAllowed(origin: String?): Boolean = origin != null && ALLOWED_ORIGINS.any { it.matches(origin) }
++
++  private companion object {
++    const val PORT = 8765
++    const val BACKLOG = 4
++    const val INTERVAL_MS = 1000L
++    const val HANDSHAKE_TIMEOUT_MS = 5000
++    const val MAX_CLIENTS = 4
++    const val MAX_HEADER_BYTES = 8192
++    const val MAX_FRAME_BYTES = 4096
++    const val GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
++
++    // Pages allowed to read the stream. Edit this list to host the page elsewhere.
++    val ALLOWED_ORIGINS =
++      listOf(
++        Regex("https://oomcmoodigital\\.github\\.io"),
++        Regex("http://localhost(:\\d+)?"),
++        Regex("http://127\\.0\\.0\\.1(:\\d+)?")
++      )
++  }
++}
+diff --git a/app/src/main/java/dev/thomasbuilds/spectre/model/Signals.kt b/app/src/main/java/dev/thomasbuilds/spectre/model/Signals.kt
+index cf1bd7a..c28cd9f 100644
+--- a/app/src/main/java/dev/thomasbuilds/spectre/model/Signals.kt
++++ b/app/src/main/java/dev/thomasbuilds/spectre/model/Signals.kt
+@@ -112,5 +112,8 @@ data class GnssSignal(
+   val svid: Int,
+   val cn0DbHz: Float,
+   val elevationDeg: Float,
+-  val details: List<DetailEntry> = emptyList()
++  val details: List<DetailEntry> = emptyList(),
++  val azimuthDeg: Float = 0f,
++  val subLatDeg: Double? = null,
++  val subLonDeg: Double? = null
+ )
+diff --git a/app/src/main/java/dev/thomasbuilds/spectre/scanner/gnss/GnssScanner.kt b/app/src/main/java/dev/thomasbuilds/spectre/scanner/gnss/GnssScanner.kt
+index 37ab246..10a8066 100644
+--- a/app/src/main/java/dev/thomasbuilds/spectre/scanner/gnss/GnssScanner.kt
++++ b/app/src/main/java/dev/thomasbuilds/spectre/scanner/gnss/GnssScanner.kt
+@@ -175,7 +175,10 @@ class GnssScanner(
+               svid = bestBand.svid,
+               cn0DbHz = bestBand.cn0DbHz,
+               elevationDeg = bestBand.elevationDeg,
+-              details = details
++              details = details,
++              azimuthDeg = bestBand.azimuthDeg,
++              subLatDeg = subPoint?.latDeg,
++              subLonDeg = subPoint?.lonDeg
+             )
+           }
+         lastSatellites = merged
+@@ -205,6 +208,8 @@ class GnssScanner(
+ 
+   private val locationListener = LocationListener { loc -> lastLocation = loc }
+ 
++  fun lastKnownLocation(): Location? = lastLocation
++
+   fun hasPermission(): Boolean = context.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+ 
+   fun status(): ScannerStatus {
+diff --git a/app/src/main/java/dev/thomasbuilds/spectre/service/RFMonitorService.kt b/app/src/main/java/dev/thomasbuilds/spectre/service/RFMonitorService.kt
+index f8c0dbc..7ecd20f 100644
+--- a/app/src/main/java/dev/thomasbuilds/spectre/service/RFMonitorService.kt
++++ b/app/src/main/java/dev/thomasbuilds/spectre/service/RFMonitorService.kt
+@@ -32,7 +32,9 @@ import dev.thomasbuilds.spectre.scanner.OuiLookup
+ import dev.thomasbuilds.spectre.scanner.ble.BluetoothScanner
+ import dev.thomasbuilds.spectre.scanner.ble.CompanyIdLookup
+ import dev.thomasbuilds.spectre.scanner.cellular.CellularScanner
++import dev.thomasbuilds.spectre.bridge.HoloBridge
+ import dev.thomasbuilds.spectre.scanner.gnss.GnssScanner
++import dev.thomasbuilds.spectre.settings.SettingsRepository
+ import dev.thomasbuilds.spectre.scanner.wifi.WifiScanner
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+@@ -60,6 +62,7 @@ class RFMonitorService : Service() {
+   private lateinit var wifiScanner: WifiScanner
+   private lateinit var bluetoothScanner: BluetoothScanner
+   private lateinit var gnssScanner: GnssScanner
++  private var holoBridge: HoloBridge? = null
+ 
+   fun bleRemoteDevice(mac: String): BluetoothDevice? = if (::bluetoothScanner.isInitialized) bluetoothScanner.remoteDevice(mac) else null
+ 
+@@ -113,6 +116,16 @@ class RFMonitorService : Service() {
+         ?.isLocationEnabled == true
+     registerLocationModeReceiver()
+     registerDefaultNetworkCallback()
++
++    val bridge = HoloBridge(scope, _state) { gnssScanner.lastKnownLocation() }
++    holoBridge = bridge
++    scope.launch {
++      SettingsRepository(this@RFMonitorService)
++        .settings
++        .map { it.holoBridge }
++        .distinctUntilChanged()
++        .collect { on -> if (on) bridge.start() else bridge.stop() }
++    }
+   }
+ 
+   private fun registerDefaultNetworkCallback() {
+@@ -224,6 +237,7 @@ class RFMonitorService : Service() {
+     runCatching {
+       ProcessLifecycleOwner.get().lifecycle.removeObserver(lifecycleObserver)
+     }
++    holoBridge?.stop()
+     bluetoothScanner.stop()
+     gnssScanner.stop()
+     wifiScanner.stop()
+diff --git a/app/src/main/java/dev/thomasbuilds/spectre/settings/Settings.kt b/app/src/main/java/dev/thomasbuilds/spectre/settings/Settings.kt
+index 629a4c2..9b1f6c7 100644
+--- a/app/src/main/java/dev/thomasbuilds/spectre/settings/Settings.kt
++++ b/app/src/main/java/dev/thomasbuilds/spectre/settings/Settings.kt
+@@ -15,7 +15,8 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
+ data class Settings(
+   val themeMode: ThemeMode = ThemeMode.SYSTEM,
+   val showStaleWifi: Boolean = false,
+-  val showStaleBluetooth: Boolean = false
++  val showStaleBluetooth: Boolean = false,
++  val holoBridge: Boolean = false
+ ) {
+   companion object {
+     val DEFAULTS = Settings()
+@@ -36,7 +37,8 @@ class SettingsRepository(
+           prefs[KEY_THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
+             ?: Settings.DEFAULTS.themeMode,
+         showStaleWifi = prefs[KEY_SHOW_STALE_WIFI] ?: Settings.DEFAULTS.showStaleWifi,
+-        showStaleBluetooth = prefs[KEY_SHOW_STALE_BT] ?: Settings.DEFAULTS.showStaleBluetooth
++        showStaleBluetooth = prefs[KEY_SHOW_STALE_BT] ?: Settings.DEFAULTS.showStaleBluetooth,
++        holoBridge = prefs[KEY_HOLO_BRIDGE] ?: Settings.DEFAULTS.holoBridge
+       )
+     }
+ 
+@@ -52,6 +54,10 @@ class SettingsRepository(
+     store.edit { it[KEY_SHOW_STALE_BT] = show }
+   }
+ 
++  suspend fun setHoloBridge(on: Boolean) {
++    store.edit { it[KEY_HOLO_BRIDGE] = on }
++  }
++
+   suspend fun resetToDefaults() {
+     store.edit { it.clear() }
+   }
+@@ -60,5 +66,6 @@ class SettingsRepository(
+     val KEY_THEME = stringPreferencesKey("theme_mode")
+     val KEY_SHOW_STALE_WIFI = booleanPreferencesKey("show_stale_wifi")
+     val KEY_SHOW_STALE_BT = booleanPreferencesKey("show_stale_bluetooth")
++    val KEY_HOLO_BRIDGE = booleanPreferencesKey("holo_bridge")
+   }
+ }
+diff --git a/app/src/main/java/dev/thomasbuilds/spectre/ui/SettingsScreen.kt b/app/src/main/java/dev/thomasbuilds/spectre/ui/SettingsScreen.kt
+index c3708fa..0973ed6 100644
+--- a/app/src/main/java/dev/thomasbuilds/spectre/ui/SettingsScreen.kt
++++ b/app/src/main/java/dev/thomasbuilds/spectre/ui/SettingsScreen.kt
+@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.RadioButton
+ import androidx.compose.material3.Surface
++import androidx.compose.material3.Switch
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.TextButton
+ import androidx.compose.runtime.Composable
+@@ -85,6 +86,14 @@ fun SettingsScreen(
+             )
+           }
+         }
++        Section(title = "Holographic bridge", icon = Icons.Outlined.Info) {
++          SwitchRow(
++            label = "Stream readings to a local page",
++            detail = "Serves ws://127.0.0.1:8765 on this phone only. Includes your location and nearby Wi-Fi and Bluetooth devices.",
++            checked = settings.holoBridge,
++            onChange = { scope.launch { repository.setHoloBridge(it) } }
++          )
++        }
+         Section(title = "Help", icon = Icons.AutoMirrored.Rounded.HelpOutline) {
+           Row(
+             modifier =
+@@ -183,6 +192,32 @@ private fun Section(
+   }
+ }
+ 
++@Composable
++private fun SwitchRow(
++  label: String,
++  detail: String,
++  checked: Boolean,
++  onChange: (Boolean) -> Unit
++) {
++  Row(
++    modifier =
++      Modifier
++        .fillMaxWidth()
++        .clickable { onChange(!checked) }
++        .heightIn(min = SETTINGS_ROW_MIN_HEIGHT)
++        .padding(horizontal = 16.dp, vertical = 10.dp),
++    horizontalArrangement = Arrangement.SpaceBetween,
++    verticalAlignment = Alignment.CenterVertically
++  ) {
++    Column(modifier = Modifier.weight(1f)) {
++      Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
++      Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
++    }
++    Spacer(Modifier.size(12.dp))
++    Switch(checked = checked, onCheckedChange = onChange)
++  }
++}
++
+ @Composable
+ private fun ChoiceRow(
+   label: String,
