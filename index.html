@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Holographic RF Map · oOMCMOo</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Michroma&display=swap">
+<style>
+:root{--c:#3df2ff;--m:#ff3df0;--g:#ffd166;--bg:#04061a}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:radial-gradient(ellipse at 50% 30%,#0b1240,var(--bg) 70%);color:var(--c);font:13px/1.4 'Share Tech Mono',ui-monospace,Menlo,monospace;overflow:hidden}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 10px env(safe-area-inset-bottom)}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(61,242,255,.05) 0 1px,transparent 1px 3px);animation:fl 6s infinite}
+@keyframes fl{0%,92%,100%{opacity:1}94%{opacity:.6}96%{opacity:.9}}
+@media(prefers-reduced-motion:reduce){body::after{animation:none}}
+header{display:flex;justify-content:space-between;align-items:baseline;padding:8px 2px;gap:8px}
+h1{font:400 13px 'Michroma',sans-serif;letter-spacing:.06em;color:var(--c);text-shadow:0 0 10px var(--c)}
+#st{font-size:12px;padding:2px 8px;border:1px solid var(--g);color:var(--g);border-radius:2px}
+#st.live{border-color:#7dff6b;color:#7dff6b}
+#globe{flex:1;min-height:0;width:100%;touch-action:none}
+.row{display:flex;gap:8px;height:34vh;min-height:150px}
+.row canvas{flex:1;min-width:0;height:100%}
+footer{padding:6px 2px 8px;display:flex;justify-content:space-between;gap:10px;color:#9fdcff}
+#dbm{font:400 22px 'Michroma',sans-serif;color:var(--g);text-shadow:0 0 12px var(--g)}
+#cells{text-align:right;font-size:12px}
+</style>
+</head>
+<body>
+<header><h1>Holographic RF map · oOMCMOo</h1><span id="st">simulated</span></header>
+<canvas id="globe"></canvas>
+<div class="row"><canvas id="sky"></canvas><canvas id="radar"></canvas></div>
+<footer><div><div id="dbm">-- dBm</div><div id="cnt"></div></div><div id="cells"></div></footer>
+
+<script>
+/* DATA CONTRACT (what Spectre's bridge should send over ws://127.0.0.1:8765, ~1 message/second):
+{ user:{lat,lon}, exposureDbm:-52.3,
+  sats:[{c:"GPS|GLONASS|GALILEO|BEIDOU",id:12,az:0-360,el:0-90,cn0:38,lat:optional,lon:optional}],
+  cells:[{type:"LTE|NR|WCDMA|GSM",earfcn:1300,rsrp:-92,rsrq:-11,sinr:8}],
+  wifi:[{ssid,vendor,rssi,ch}], ble:[{name,vendor,rssi}] } */
+const TAU=Math.PI*2,R=6371,rad=Math.PI/180;
+const COL={GPS:'#3df2ff',GLONASS:'#ff3df0',GALILEO:'#ffd166',BEIDOU:'#7dff6b'};
+const ALT={GPS:20200,GLONASS:19100,GALILEO:23222,BEIDOU:21500};
+const $=id=>document.getElementById(id);
+let D=null,live=false,rot=0,tilt=.45,drag=false,t0=performance.now();
+
+/* ---------- simulated feed ---------- */
+const S={sats:[],ph:[]};
+['GPS','GPS','GPS','GPS','GPS','GPS','GLONASS','GLONASS','GLONASS','GLONASS','GALILEO','GALILEO','GALILEO','GALILEO','BEIDOU','BEIDOU','BEIDOU'].forEach((c,i)=>
+  S.sats.push({c,id:i+1,az:i*21%360,ph:Math.random()*TAU,sp:.02+Math.random()*.03}));
+const WIFI=[['HomeNet','TP-Link'],['Orange_5G','Huawei'],['UPC4421','Compal'],['Kowalski','Netgear'],['FreeWifi','Ubiquiti'],['iPhone','Apple'],['SmartTV','Samsung'],['ESP_3A1F','Espressif'],['Play_9921','ZTE']];
+const BLE=[['Mi Band','Xiaomi'],['AirPods','Apple'],['Tag','Tile'],['Watch','Samsung'],['Bulb','Espressif'],['Speaker','JBL'],['—','Unknown']];
+function sim(){
+  const t=(performance.now()-t0)/1000;
+  S.sats.forEach(s=>{s.az=(s.az+s.sp*3)%360});
+  D={user:{lat:51.76,lon:19.46},exposureDbm:-58+6*Math.sin(t/4)+Math.random()*2,
+    sats:S.sats.map(s=>({c:s.c,id:s.id,az:s.az,el:Math.max(4,48+42*Math.sin(t*s.sp+s.ph)),cn0:Math.max(15,36+10*Math.sin(t/3+s.id)+Math.random()*3)})),
+    cells:[{type:'LTE',earfcn:1300,rsrp:-88+Math.random()*3,rsrq:-10,sinr:12},{type:'LTE',earfcn:6400,rsrp:-101+Math.random()*3,rsrq:-13,sinr:5},{type:'NR',earfcn:636666,rsrp:-95+Math.random()*3,rsrq:-11,sinr:9},{type:'WCDMA',earfcn:10713,rsrp:-110,rsrq:-15,sinr:1}],
+    wifi:WIFI.map((w,i)=>({ssid:w[0],vendor:w[1],ch:[1,6,11,36,44][i%5],rssi:-45-i*5-Math.random()*4})),
+    ble:BLE.map((b,i)=>({name:b[0],vendor:b[1],rssi:-50-i*7-Math.random()*5}))};
+  hud();
+}
+setInterval(()=>{if(!live)sim()},1000);sim();
+
+/* ---------- live bridge ---------- */
+function connect(){
+  let ws;try{ws=new WebSocket('ws://127.0.0.1:8765')}catch(e){return setTimeout(connect,5000)}
+  ws.onmessage=e=>{try{D=JSON.parse(e.data);live=true;hud()}catch(_){}};
+  ws.onopen=()=>{live=true;st()};
+  ws.onclose=()=>{live=false;st();setTimeout(connect,5000)};
+  ws.onerror=()=>ws.close();
+}
+function st(){const e=$('st');e.textContent=live?'live from Spectre':'simulated';e.className=live?'live':''}
+connect();
+
+function hud(){
+  $('dbm').textContent=D.exposureDbm.toFixed(1)+' dBm';
+  $('cnt').textContent=`${D.sats.length} satellites · ${D.wifi.length} Wi-Fi · ${D.ble.length} Bluetooth`;
+  $('cells').innerHTML=D.cells.map(c=>`${c.type} ${c.earfcn} · ${c.rsrp.toFixed(0)} dBm`).join('<br>');
+}
+
+/* ---------- canvas helpers ---------- */
+function fit(cv){const d=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d)}
+  const x=cv.getContext('2d');x.setTransform(d,0,0,d,0,0);return[x,w,h]}
+function dest(lat,lon,b,lam){const la=lat*rad,lo=lon*rad,la2=Math.asin(Math.sin(la)*Math.cos(lam)+Math.cos(la)*Math.sin(lam)*Math.cos(b));
+  return[la2/rad,(lo+Math.atan2(Math.sin(b)*Math.sin(lam)*Math.cos(la),Math.cos(lam)-Math.sin(la)*Math.sin(la2)))/rad]}
+function subpoint(lat,lon,az,el,h){const e=el*rad,lam=Math.acos(R*Math.cos(e)/(R+h))-e;return dest(lat,lon,az*rad,lam)}
+function proj(lat,lon,r){const la=lat*rad,lo=lon*rad+rot,x=Math.cos(la)*Math.sin(lo),y=Math.sin(la),z=Math.cos(la)*Math.cos(lo);
+  return[x*r,y*Math.cos(tilt)-z*Math.sin(tilt),y*Math.sin(tilt)+z*Math.cos(tilt)].map((v,i)=>i<3?v*(i===0?1:1):v)}
+function glow(x,c,b){x.shadowColor=c;x.shadowBlur=b}
+
+/* ---------- globe ---------- */
+const gc=$('globe');
+gc.onpointerdown=e=>{drag=[e.clientX,e.clientY];gc.setPointerCapture(e.pointerId)};
+gc.onpointermove=e=>{if(!drag)return;rot+=(e.clientX-drag[0])*.01;tilt=Math.max(-1.2,Math.min(1.2,tilt+(e.clientY-drag[1])*.006));drag=[e.clientX,e.clientY]};
+gc.onpointerup=()=>drag=false;
+function drawGlobe(){
+  const[x,w,h]=fit(gc),cx=w/2,cy=h/2,Sc=Math.min(w,h/1.05)/2/1.62,u=D.user||{},hasU=u.lat!=null;
+  x.clearRect(0,0,w,h);
+  const P=(la,lo,r=1)=>{const p=proj(la,lo,r);return[cx+p[0]*Sc,cy-p[1]*Sc,p[2]]};
+  /* graticule */
+  const fr=new Path2D(),bk=new Path2D();
+  const seg=(a,b)=>{const p=(a[2]>=0&&b[2]>=0)?fr:bk;if(a[2]>=0||b[2]>=0){p.moveTo(a[0],a[1]);p.lineTo(b[0],b[1])}};
+  for(let la=-60;la<=60;la+=30){let pr=P(la,0);for(let lo=6;lo<=360;lo+=6){const q=P(la,lo);seg(pr,q);pr=q}}
+  for(let lo=0;lo<360;lo+=30){let pr=P(-90,lo);for(let la=-84;la<=90;la+=6){const q=P(la,lo);seg(pr,q);pr=q}}
+  x.lineWidth=1;x.strokeStyle='rgba(61,242,255,.14)';x.stroke(bk);
+  glow(x,'#3df2ff',8);x.strokeStyle='rgba(61,242,255,.7)';x.stroke(fr);glow(x,'transparent',0);
+  x.beginPath();x.arc(cx,cy,Sc,0,TAU);x.strokeStyle='rgba(255,61,240,.5)';x.stroke();
+  /* cell rings around you */
+  const t=performance.now()/1000;
+  if(hasU)D.cells.forEach((c,i)=>{
+    const base=.05+(1-Math.max(0,Math.min(1,(c.rsrp+140)/80)))*.32,lam=base*(1+.06*Math.sin(t*2+i));
+    x.beginPath();let pen=false;
+    for(let k=0;k<=48;k++){const d=dest(u.lat,u.lon,k/48*TAU,lam),p=P(d[0],d[1]);
+      if(p[2]<0){pen=false;continue}pen?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]);pen=true}
+    x.strokeStyle=c.type==='NR'?'#ffd166':'rgba(255,209,102,.55)';x.setLineDash([4,5]);x.stroke();x.setLineDash([])});
+  /* satellites at true sub-points */
+  D.sats.forEach(s=>{
+    const h=ALT[s.c]||20200;if(s.lat==null&&!hasU)return;const sp=s.lat!=null?[s.lat,s.lon]:subpoint(u.lat,u.lon,s.az,s.el,h),g=P(sp[0],sp[1],1),a=P(sp[0],sp[1],1+h/R*.18);
+    if(a[2]<-.15)return;const col=COL[s.c]||'#fff',al=a[2]>=0?1:.3;
+    x.globalAlpha=al*.35;x.beginPath();x.moveTo(g[0],g[1]);x.lineTo(a[0],a[1]);x.strokeStyle=col;x.stroke();
+    x.globalAlpha=al;glow(x,col,10);x.fillStyle=col;x.beginPath();x.arc(a[0],a[1],1.5+s.cn0/18,0,TAU);x.fill();glow(x,'transparent',0)});
+  x.globalAlpha=1;
+  /* you */
+  const me=hasU?P(u.lat,u.lon,1):[0,0,-1];if(me[2]>0){const pr=6+4*Math.sin(t*3);glow(x,'#ffd166',14);x.strokeStyle='#ffd166';x.lineWidth=2;
+    x.beginPath();x.arc(me[0],me[1],pr,0,TAU);x.stroke();x.beginPath();x.arc(me[0],me[1],2.5,0,TAU);x.fillStyle='#ffd166';x.fill();glow(x,'transparent',0);x.lineWidth=1}
+  if(!drag)rot+=.003;
+}
+
+/* ---------- sky dome ---------- */
+function drawSky(){
+  const[x,w,h]=fit($('sky')),cx=w/2,cy=h/2+4,r=Math.min(w,h)/2-16;x.clearRect(0,0,w,h);
+  x.strokeStyle='rgba(61,242,255,.35)';[1,.66,.33].forEach(k=>{x.beginPath();x.arc(cx,cy,r*k,0,TAU);x.stroke()});
+  x.beginPath();x.moveTo(cx-r,cy);x.lineTo(cx+r,cy);x.moveTo(cx,cy-r);x.lineTo(cx,cy+r);x.stroke();
+  x.fillStyle='#ff3df0';x.font='11px "Share Tech Mono",monospace';x.textAlign='center';x.textBaseline='middle';
+  [['N',0],['E',90],['S',180],['W',270]].forEach(([n,a])=>x.fillText(n,cx+Math.sin(a*rad)*(r+9),cy-Math.cos(a*rad)*(r+9)));
+  D.sats.forEach(s=>{const d=r*(1-s.el/90),px=cx+Math.sin(s.az*rad)*d,py=cy-Math.cos(s.az*rad)*d,col=COL[s.c]||'#fff';
+    glow(x,col,8);x.fillStyle=col;x.beginPath();x.arc(px,py,2+s.cn0/14,0,TAU);x.fill();glow(x,'transparent',0);
+    x.fillStyle='#cfefff';x.fillText(s.id,px,py-9)});
+}
+
+/* ---------- radar ---------- */
+const hash=s=>{let n=7;for(const c of s)n=(n*31+c.charCodeAt(0))>>>0;return n};
+function drawRadar(){
+  const[x,w,h]=fit($('radar')),cx=w/2,cy=h/2,r=Math.min(w,h)/2-6,sw=(performance.now()/1800)%1*TAU;x.clearRect(0,0,w,h);
+  x.strokeStyle='rgba(61,242,255,.3)';[1,.66,.33].forEach(k=>{x.beginPath();x.arc(cx,cy,r*k,0,TAU);x.stroke()});
+  const g=x.createConicGradient?x.createConicGradient(sw-1.2,cx,cy):null;
+  if(g){g.addColorStop(0,'rgba(61,242,255,0)');g.addColorStop(.19,'rgba(61,242,255,.35)');g.addColorStop(.2,'rgba(61,242,255,0)');x.fillStyle=g;x.beginPath();x.arc(cx,cy,r,0,TAU);x.fill()}
+  const blip=(label,rssi,seed,col)=>{const a=hash(seed)%360*rad,d=r*Math.max(.1,Math.min(1,1-(rssi+30)/65)),px=cx+Math.sin(a)*d,py=cy-Math.cos(a)*d;
+    let df=((sw-(a%TAU)+TAU*2)%TAU);const f=Math.max(.35,1-df/TAU);x.globalAlpha=f;glow(x,col,8);x.fillStyle=col;x.beginPath();x.arc(px,py,3,0,TAU);x.fill();glow(x,'transparent',0);
+    x.fillStyle='#cfefff';x.textAlign='center';x.font='10px "Share Tech Mono",monospace';x.fillText(label,px,py-7);x.globalAlpha=1};
+  D.wifi.forEach(n=>blip(n.vendor||n.ssid||'?',n.rssi,(n.ssid||'')+(n.vendor||''),'#3df2ff'));
+  D.ble.forEach(n=>blip(n.vendor||n.name||'?',n.rssi,(n.name||'')+(n.vendor||''),'#ff3df0'));
+  x.fillStyle='#ffd166';x.beginPath();x.arc(cx,cy,3,0,TAU);x.fill();
+}
+
+(function loop(){drawGlobe();drawSky();drawRadar();requestAnimationFrame(loop)})();
+</script>
+</body>
+</html>
