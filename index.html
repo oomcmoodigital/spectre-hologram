@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Michroma&display=swap">
 <style>
-:root{--c:#3df2ff;--m:#ff3df0;--g:#ffd166;--bg:#04061a}
+:root{--c:#3df2ff;--m:#62baff;--g:#a8f7ff;--bg:#04061a}
 *{box-sizing:border-box;margin:0}
 html,body{height:100%;background:radial-gradient(ellipse at 50% 30%,#0b1240,var(--bg) 70%);color:var(--c);font:13px/1.4 'Share Tech Mono',ui-monospace,Menlo,monospace;overflow:hidden}
 body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 10px env(safe-area-inset-bottom)}
@@ -15,7 +15,7 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;background:rep
 @media(prefers-reduced-motion:reduce){body::after{animation:none}}
 header{display:flex;justify-content:space-between;align-items:baseline;padding:8px 2px;gap:8px}
 h1{font:400 13px 'Michroma',sans-serif;letter-spacing:.06em;color:var(--c);text-shadow:0 0 10px var(--c)}
-#st{font-size:12px;padding:2px 8px;border:1px solid var(--g);color:var(--g);border-radius:2px}
+#st{font-size:11px;padding:2px 8px;border:1px solid var(--g);color:var(--g);border-radius:2px;white-space:nowrap}#st.live{border-color:#3df2ff;color:#3df2ff}#st.warn{border-color:#62baff;color:#a8f7ff}
 #st.live{border-color:#7dff6b;color:#7dff6b}
 #globe{flex:1;min-height:0;width:100%;touch-action:none}
 .row{display:flex;gap:8px;height:34vh;min-height:150px}
@@ -38,7 +38,7 @@ footer{padding:6px 2px 8px;display:flex;justify-content:space-between;gap:10px;c
   cells:[{type:"LTE|NR|WCDMA|GSM",earfcn:1300,rsrp:-92,rsrq:-11,sinr:8}],
   wifi:[{ssid,vendor,rssi,ch}], ble:[{name,vendor,rssi}] } */
 const TAU=Math.PI*2,R=6371,rad=Math.PI/180;
-const COL={GPS:'#3df2ff',GLONASS:'#ff3df0',GALILEO:'#ffd166',BEIDOU:'#7dff6b'};
+const COL={GPS:'#3df2ff',GLONASS:'#62baff',GALILEO:'#a8f7ff',BEIDOU:'#7dff6b'};
 const ALT={GPS:20200,GLONASS:19100,GALILEO:23222,BEIDOU:21500};
 const $=id=>document.getElementById(id);
 let D=null,live=false,rot=0,tilt=.45,drag=false,t0=performance.now();
@@ -69,7 +69,7 @@ function connect(){
   ws.onclose=()=>{live=false;st();setTimeout(connect,5000)};
   ws.onerror=()=>ws.close();
 }
-function st(){const e=$('st');e.textContent=live?'live from Spectre':'simulated';e.className=live?'live':''}
+function st(){const e=$('st');e.textContent=live?'LIVE · SPECTRE DATA':'SIMULATION · NO SENSOR FEED';e.className=live?'live':'warn'}
 connect();
 
 function hud(){
@@ -105,7 +105,7 @@ function drawGlobe(){
   for(let lo=0;lo<360;lo+=30){let pr=P(-90,lo);for(let la=-84;la<=90;la+=6){const q=P(la,lo);seg(pr,q);pr=q}}
   x.lineWidth=1;x.strokeStyle='rgba(61,242,255,.14)';x.stroke(bk);
   glow(x,'#3df2ff',8);x.strokeStyle='rgba(61,242,255,.7)';x.stroke(fr);glow(x,'transparent',0);
-  x.beginPath();x.arc(cx,cy,Sc,0,TAU);x.strokeStyle='rgba(255,61,240,.5)';x.stroke();
+  x.beginPath();x.arc(cx,cy,Sc,0,TAU);x.strokeStyle='rgba(61,242,255,.5)';x.stroke();
   /* cell rings around you */
   const t=performance.now()/1000;
   if(hasU)D.cells.forEach((c,i)=>{
@@ -113,7 +113,7 @@ function drawGlobe(){
     x.beginPath();let pen=false;
     for(let k=0;k<=48;k++){const d=dest(u.lat,u.lon,k/48*TAU,lam),p=P(d[0],d[1]);
       if(p[2]<0){pen=false;continue}pen?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]);pen=true}
-    x.strokeStyle=c.type==='NR'?'#ffd166':'rgba(255,209,102,.55)';x.setLineDash([4,5]);x.stroke();x.setLineDash([])});
+    x.strokeStyle=c.type==='NR'?'#ffd166':'rgba(61,242,255,.55)';x.setLineDash([4,5]);x.stroke();x.setLineDash([])});
   /* satellites at true sub-points */
   D.sats.forEach(s=>{
     const h=ALT[s.c]||20200;if(s.lat==null&&!hasU)return;const sp=s.lat!=null?[s.lat,s.lon]:subpoint(u.lat,u.lon,s.az,s.el,h),g=P(sp[0],sp[1],1),a=P(sp[0],sp[1],1+h/R*.18);
@@ -132,7 +132,7 @@ function drawSky(){
   const[x,w,h]=fit($('sky')),cx=w/2,cy=h/2+4,r=Math.min(w,h)/2-16;x.clearRect(0,0,w,h);
   x.strokeStyle='rgba(61,242,255,.35)';[1,.66,.33].forEach(k=>{x.beginPath();x.arc(cx,cy,r*k,0,TAU);x.stroke()});
   x.beginPath();x.moveTo(cx-r,cy);x.lineTo(cx+r,cy);x.moveTo(cx,cy-r);x.lineTo(cx,cy+r);x.stroke();
-  x.fillStyle='#ff3df0';x.font='11px "Share Tech Mono",monospace';x.textAlign='center';x.textBaseline='middle';
+  x.fillStyle='#62baff';x.font='11px "Share Tech Mono",monospace';x.textAlign='center';x.textBaseline='middle';
   [['N',0],['E',90],['S',180],['W',270]].forEach(([n,a])=>x.fillText(n,cx+Math.sin(a*rad)*(r+9),cy-Math.cos(a*rad)*(r+9)));
   D.sats.forEach(s=>{const d=r*(1-s.el/90),px=cx+Math.sin(s.az*rad)*d,py=cy-Math.cos(s.az*rad)*d,col=COL[s.c]||'#fff';
     glow(x,col,8);x.fillStyle=col;x.beginPath();x.arc(px,py,2+s.cn0/14,0,TAU);x.fill();glow(x,'transparent',0);
