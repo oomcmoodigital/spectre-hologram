@@ -224,15 +224,25 @@ index 0000000..0000000
 diff --git a/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt b/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt
 --- a/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt
 +++ b/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt
-@@ -26,7 +26,7 @@ import dev.thomasbuilds.spectre.service.RFMonitorService
+@@ -29,7 +29,7 @@
+ import dev.thomasbuilds.spectre.service.RFMonitorService
  import dev.thomasbuilds.spectre.settings.Settings
  import dev.thomasbuilds.spectre.settings.SettingsRepository
 -import dev.thomasbuilds.spectre.ui.DashboardScreen
 +import dev.thomasbuilds.spectre.ui.NexusDashboardScreen
-@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
+ import dev.thomasbuilds.spectre.ui.HelpScreen
+ import dev.thomasbuilds.spectre.ui.PermissionsScreen
+ import dev.thomasbuilds.spectre.ui.ReconScreen
+@@ -143,9 +143,9 @@
+           screen == Screen.HELP -> {
+             HelpScreen(
+               onBack = { screen = Screen.SETTINGS }
+             )
+           }
            else -> {
 -            DashboardScreen(
 +            NexusDashboardScreen(
                viewModel = viewModel,
                settingsRepository = settingsRepository,
                onOpenSettings = { screen = Screen.SETTINGS },
+               onOpenRecon = { screen = Screen.RECON }
