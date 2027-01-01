@@ -3,6 +3,12 @@ name: Build Holo APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'holo-bridge.patch'
+      - 'nexus-ui.patch'
+      - '.github/workflows/holo-apk.yml'
 
 permissions:
   contents: read
