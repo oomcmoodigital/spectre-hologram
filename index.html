@@ -41,7 +41,7 @@ const TAU=Math.PI*2,R=6371,rad=Math.PI/180;
 const COL={GPS:'#3df2ff',GLONASS:'#62baff',GALILEO:'#a8f7ff',BEIDOU:'#62baff'};
 const ALT={GPS:20200,GLONASS:19100,GALILEO:23222,BEIDOU:21500};
 const $=id=>document.getElementById(id);
-let D=null,live=false,rot=0,tilt=.45,drag=false,t0=performance.now();
+let D=null,live=false,connected=false,lastPacket=0,rot=0,tilt=.45,drag=false,t0=performance.now();
 
 /* ---------- simulated feed ---------- */
 const S={sats:[],ph:[]};
@@ -59,17 +59,17 @@ function sim(){
     ble:BLE.map((b,i)=>({name:b[0],vendor:b[1],rssi:-50-i*7-Math.random()*5}))};
   hud();
 }
-setInterval(()=>{if(!live)sim()},1000);sim();
+setInterval(()=>{if(live&&Date.now()-lastPacket>3500){live=false;st()}if(!live)sim()},1000);sim();
 
 /* ---------- live bridge ---------- */
 function connect(){
   let ws;try{ws=new WebSocket('ws://127.0.0.1:8765')}catch(e){return setTimeout(connect,5000)}
-  ws.onmessage=e=>{try{D=JSON.parse(e.data);live=true;hud()}catch(_){}};
-  ws.onopen=()=>{live=true;st()};
-  ws.onclose=()=>{live=false;st();setTimeout(connect,5000)};
+  ws.onmessage=e=>{try{const p=JSON.parse(e.data);if(!p||!Array.isArray(p.sats)||!Array.isArray(p.cells)||!Array.isArray(p.wifi)||!Array.isArray(p.ble))throw Error('Invalid telemetry');D=p;live=true;lastPacket=Date.now();hud();st()}catch(_){}};
+  ws.onopen=()=>{connected=true;st()};
+  ws.onclose=()=>{connected=false;live=false;st();setTimeout(connect,5000)};
   ws.onerror=()=>ws.close();
 }
-function st(){const e=$('st');e.textContent=live?'LIVE · SPECTRE DATA':'SIMULATION · NO SENSOR FEED';e.className=live?'live':'warn'}
+function st(){const e=$('st');e.textContent=live?'LIVE · DEVICE TELEMETRY':connected?'CONNECTED · WAITING FOR DATA':'SIMULATION · BRIDGE OFFLINE';e.className=live?'live':'warn'}
 connect();
 
 function hud(){
