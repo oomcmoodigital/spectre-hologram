@@ -321,7 +321,7 @@ index 0000000..61e0686
 +    // Pages allowed to read the stream. Edit this list to host the page elsewhere.
 +    val ALLOWED_ORIGINS =
 +      listOf(
-+        Regex("https://oomcmoodigital\\.github\\.io"),
++        Regex("^https://oomcmoodigital\\.github\\.io$"),
 +        Regex("http://localhost(:\\d+)?"),
 +        Regex("http://127\\.0\\.0\\.1(:\\d+)?")
 +      )
