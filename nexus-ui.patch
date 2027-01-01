@@ -1,0 +1,238 @@
+diff --git a/app/src/main/java/dev/thomasbuilds/spectre/ui/NexusDashboardScreen.kt b/app/src/main/java/dev/thomasbuilds/spectre/ui/NexusDashboardScreen.kt
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/app/src/main/java/dev/thomasbuilds/spectre/ui/NexusDashboardScreen.kt
+@@ -0,0 +1,216 @@
++package dev.thomasbuilds.spectre.ui
++
++import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.rounded.Bluetooth
++import androidx.compose.material.icons.rounded.SatelliteAlt
++import androidx.compose.material.icons.rounded.Settings
++import androidx.compose.material.icons.rounded.SignalCellularAlt
++import androidx.compose.material.icons.rounded.Wifi
++import androidx.compose.material3.Card
++import androidx.compose.material3.CardDefaults
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.material3.Button
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.StrokeCap
++import androidx.compose.ui.graphics.drawscope.Stroke
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import androidx.compose.runtime.getValue
++import dev.thomasbuilds.spectre.analysis.ExposureCalculator
++import dev.thomasbuilds.spectre.model.ScannerStatus
++import dev.thomasbuilds.spectre.settings.SettingsRepository
++import dev.thomasbuilds.spectre.viewmodel.SpectreViewModel
++import kotlin.math.roundToInt
++
++private val NexusCyan = Color(0xFF35D9FF)
++private val NexusBlue = Color(0xFF397BFF)
++private val NexusMuted = Color(0xFF8DA8BD)
++
++@Composable
++fun NexusDashboardScreen(
++  viewModel: SpectreViewModel,
++  settingsRepository: SettingsRepository,
++  onOpenSettings: () -> Unit,
++  onOpenRecon: () -> Unit
++) {
++  val state by viewModel.state.collectAsStateWithLifecycle()
++  val wifi = state.wifi.filterNot { it.isStale }
++  val bluetooth = state.bluetooth.filterNot { it.isStale }
++  val strongestCell = ExposureCalculator.cellularDbm(state.cellular)?.roundToInt()?.let { "$it dBm" } ?: "—"
++  val strongestWifi = ExposureCalculator.wifiDbm(wifi)?.roundToInt()?.let { "$it dBm" } ?: "—"
++  val strongestBle = ExposureCalculator.bluetoothDbm(bluetooth)?.roundToInt()?.let { "$it dBm" } ?: "—"
++  val strongestGnss = state.gnss.maxByOrNull { it.cn0DbHz }?.let { "${it.cn0DbHz.roundToInt()} dB-Hz" } ?: "—"
++
++  Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF06111D)) {
++    LazyColumn(
++      modifier = Modifier.fillMaxSize(),
++      contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 28.dp),
++      verticalArrangement = Arrangement.spacedBy(14.dp)
++    ) {
++      item {
++        Row(
++          modifier = Modifier.fillMaxWidth(),
++          verticalAlignment = Alignment.CenterVertically
++        ) {
++          Column(modifier = Modifier.weight(1f)) {
++            Text("SPECTRE NEXUS", color = NexusCyan, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
++            Text("RF INTELLIGENCE", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
++            Text("LOCAL SENSOR CONSOLE  /  v0.2", color = NexusMuted, style = MaterialTheme.typography.labelSmall)
++          }
++          IconButton(onClick = onOpenSettings) {
++            Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = NexusCyan)
++          }
++        }
++      }
++      item {
++        Card(
++          colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1D2D)),
++          shape = RoundedCornerShape(24.dp),
++          modifier = Modifier.fillMaxWidth()
++        ) {
++          Column(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
++            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++              Text("SPECTRAL FIELD", color = Color.White, fontWeight = FontWeight.Bold)
++              Spacer(Modifier.weight(1f))
++              Text("LIVE SENSOR VIEW", color = NexusCyan, style = MaterialTheme.typography.labelSmall)
++            }
++            Spacer(Modifier.height(8.dp))
++            NexusRadar()
++            Text(
++              if (state.totalScoreUsable) "SENSOR PIPELINE ACTIVE" else "WAITING FOR SENSOR READINESS",
++              color = if (state.totalScoreUsable) NexusCyan else NexusMuted,
++              style = MaterialTheme.typography.labelMedium,
++              fontWeight = FontWeight.Bold
++            )
++            Spacer(Modifier.height(12.dp))
++            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
++              Metric("AGGREGATE", "${state.totalDbm.roundToInt()} dBm")
++              Metric("GNSS LOCK", "${state.gnss.size} sats")
++              Metric("RF SOURCES", "${state.cellular.size + wifi.size + bluetooth.size}")
++            }
++          }
++        }
++      }
++      item {
++        Text("SIGNAL SOURCES", color = NexusCyan, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
++        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
++          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++            NexusSignalCard("CELLULAR", Icons.Rounded.SignalCellularAlt, state.cellular.size, "towers", strongestCell, state.cellularStatus, Modifier.weight(1f))
++            NexusSignalCard("WI-FI", Icons.Rounded.Wifi, wifi.size, "access points", strongestWifi, state.wifiStatus, Modifier.weight(1f))
++          }
++          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++            NexusSignalCard("BLUETOOTH", Icons.Rounded.Bluetooth, bluetooth.size, "devices", strongestBle, state.bluetoothStatus, Modifier.weight(1f))
++            NexusSignalCard("GNSS", Icons.Rounded.SatelliteAlt, state.gnss.size, "satellites", strongestGnss, state.gnssStatus, Modifier.weight(1f))
++          }
++        }
++      }
++      item {
++        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1D2D)), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
++          Column(modifier = Modifier.padding(16.dp)) {
++            Text("DATA LINK", color = NexusCyan, fontWeight = FontWeight.Bold)
++            Spacer(Modifier.height(6.dp))
++            Text("HoloBridge streams sensor snapshots to the browser dashboard over localhost WebSocket when enabled in Settings.", color = Color(0xFFC1D2E0), style = MaterialTheme.typography.bodySmall)
++            Spacer(Modifier.height(12.dp))
++            Button(onClick = onOpenRecon, modifier = Modifier.fillMaxWidth()) { Text("OPEN RECON CONSOLE") }
++          }
++        }
++      }
++      item {
++        Text("SPECTRE NEXUS  •  SENSOR DATA REMAINS ON DEVICE", color = NexusMuted, style = MaterialTheme.typography.labelSmall)
++      }
++    }
++  }
++}
++
++@Composable
++private fun NexusRadar() {
++  Box(modifier = Modifier.size(208.dp), contentAlignment = Alignment.Center) {
++    Canvas(modifier = Modifier.fillMaxSize()) {
++      val c = Offset(size.width / 2f, size.height / 2f)
++      val radius = size.minDimension * 0.46f
++      for (fraction in listOf(0.33f, 0.66f, 1f)) {
++        drawCircle(NexusBlue.copy(alpha = 0.42f), radius = radius * fraction, center = c, style = Stroke(width = 1.dp.toPx()))
++      }
++      drawLine(NexusCyan.copy(alpha = 0.5f), Offset(c.x - radius, c.y), Offset(c.x + radius, c.y), strokeWidth = 1.dp.toPx())
++      drawLine(NexusCyan.copy(alpha = 0.5f), Offset(c.x, c.y - radius), Offset(c.x, c.y + radius), strokeWidth = 1.dp.toPx())
++      drawLine(NexusCyan, c, Offset(c.x + radius * 0.72f, c.y - radius * 0.58f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
++      drawCircle(NexusCyan, radius = 4.dp.toPx(), center = c)
++      drawCircle(NexusCyan.copy(alpha = 0.7f), radius = 3.dp.toPx(), center = Offset(c.x + radius * 0.55f, c.y - radius * 0.2f))
++      drawCircle(Color(0xFF6CA8FF), radius = 3.dp.toPx(), center = Offset(c.x - radius * 0.42f, c.y + radius * 0.38f))
++    }
++  }
++}
++
++@Composable
++private fun Metric(label: String, value: String) {
++  Column(horizontalAlignment = Alignment.CenterHorizontally) {
++    Text(label, color = NexusMuted, style = MaterialTheme.typography.labelSmall)
++    Text(value, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
++  }
++}
++
++@Composable
++private fun NexusSignalCard(
++  title: String,
++  icon: androidx.compose.ui.graphics.vector.ImageVector,
++  count: Int,
++  unit: String,
++  strongest: String,
++  status: ScannerStatus,
++  modifier: Modifier = Modifier
++) {
++  Card(
++    modifier = modifier,
++    colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1D2D)),
++    shape = RoundedCornerShape(18.dp)
++  ) {
++    Column(modifier = Modifier.fillMaxWidth().padding(13.dp)) {
++      Row(verticalAlignment = Alignment.CenterVertically) {
++        Icon(icon, contentDescription = null, tint = NexusCyan, modifier = Modifier.size(19.dp))
++        Spacer(Modifier.width(7.dp))
++        Text(title, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
++      }
++      Spacer(Modifier.height(12.dp))
++      Text(count.toString(), color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
++      Text(unit, color = NexusMuted, style = MaterialTheme.typography.labelSmall)
++      Spacer(Modifier.height(8.dp))
++      Text(strongest, color = NexusCyan, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
++      Text(statusLabel(status), color = NexusMuted, style = MaterialTheme.typography.labelSmall)
++    }
++  }
++}
++
++private fun statusLabel(status: ScannerStatus): String =
++  when (status) {
++    ScannerStatus.OK -> "READY"
++    ScannerStatus.NO_PERMISSION -> "PERMISSION REQUIRED"
++    ScannerStatus.RADIO_OFF -> "RADIO OFF"
++    ScannerStatus.LOCATION_OFF -> "LOCATION OFF"
++    ScannerStatus.NO_SIM -> "NO SIM"
++  }
+
+diff --git a/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt b/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt
+--- a/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt
++++ b/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt
+@@ -26,7 +26,7 @@ import dev.thomasbuilds.spectre.service.RFMonitorService
+ import dev.thomasbuilds.spectre.settings.Settings
+ import dev.thomasbuilds.spectre.settings.SettingsRepository
+-import dev.thomasbuilds.spectre.ui.DashboardScreen
++import dev.thomasbuilds.spectre.ui.NexusDashboardScreen
+@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
+           else -> {
+-            DashboardScreen(
++            NexusDashboardScreen(
+               viewModel = viewModel,
+               settingsRepository = settingsRepository,
+               onOpenSettings = { screen = Screen.SETTINGS },
