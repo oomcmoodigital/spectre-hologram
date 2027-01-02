@@ -1,19 +1,22 @@
 diff --git a/app/src/main/java/dev/thomasbuilds/spectre/ui/ReconScreen.kt b/app/src/main/java/dev/thomasbuilds/spectre/ui/ReconScreen.kt
 --- a/app/src/main/java/dev/thomasbuilds/spectre/ui/ReconScreen.kt
 +++ b/app/src/main/java/dev/thomasbuilds/spectre/ui/ReconScreen.kt
-@@ -153,3 +153,15 @@
+@@ -153,3 +153,22 @@
        BackTopBar(title = "Local network scan", onBack = onBack) {
          InfoButton(title = "Local network scan", body = HelpEntries.ReconScreen)
        }
 +      Card(
 +        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-+        shape = RoundedCornerShape(16.dp),
++        shape = RoundedCornerShape(18.dp),
 +        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
 +      ) {
 +        Column(modifier = Modifier.padding(14.dp)) {
 +          Text("NEXUS RECON / LOCAL NETWORK INTELLIGENCE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
 +          Spacer(Modifier.height(5.dp))
 +          Text(if (scanning) "DISCOVERY RUNNING" else "READY · CURRENT LAN ONLY", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-+          Text("${hosts.size} hosts · ${mdns.size} mDNS services", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
++          Text("${hosts.size} hosts  ·  ${mdns.size} mDNS services", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
++          subnet?.let { net ->
++            Text("NETWORK ${net.localIp}/${net.prefixLength}  ·  GATEWAY ${net.gatewayIp ?: "—"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
++          }
 +        }
 +      }
