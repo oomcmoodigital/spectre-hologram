@@ -1,10 +1,7 @@
 diff --git a/app/src/main/java/dev/thomasbuilds/spectre/ui/ReconScreen.kt b/app/src/main/java/dev/thomasbuilds/spectre/ui/ReconScreen.kt
 --- a/app/src/main/java/dev/thomasbuilds/spectre/ui/ReconScreen.kt
 +++ b/app/src/main/java/dev/thomasbuilds/spectre/ui/ReconScreen.kt
-@@ -159,3 +159,18 @@
-       BackTopBar(title = "Local network scan", onBack = onBack) {
-         InfoButton(title = "Local network scan", body = HelpEntries.ReconScreen)
-       }
+@@ -161,0 +162,15 @@
 +      Card(
 +        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
 +        shape = RoundedCornerShape(18.dp),
