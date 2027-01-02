@@ -1,7 +1,7 @@
 diff --git a/app/src/main/java/dev/thomasbuilds/spectre/ui/ReconScreen.kt b/app/src/main/java/dev/thomasbuilds/spectre/ui/ReconScreen.kt
 --- a/app/src/main/java/dev/thomasbuilds/spectre/ui/ReconScreen.kt
 +++ b/app/src/main/java/dev/thomasbuilds/spectre/ui/ReconScreen.kt
-@@ -153,3 +153,19 @@
+@@ -153,3 +153,18 @@
        BackTopBar(title = "Local network scan", onBack = onBack) {
          InfoButton(title = "Local network scan", body = HelpEntries.ReconScreen)
        }
