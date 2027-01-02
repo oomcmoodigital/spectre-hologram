@@ -8,6 +8,7 @@ on:
     paths:
       - 'holo-bridge.patch'
       - 'nexus-ui.patch'
+      - 'recon-console.patch'
       - '.github/workflows/holo-apk.yml'
 
 permissions:
