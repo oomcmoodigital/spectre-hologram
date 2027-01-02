@@ -33,19 +33,19 @@ index 0000000..0000000
 +  }
 +}
 +
-+diff --git a/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt b/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt
-+--- a/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt
-++++ b/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt
-+@@ -31,7 +31,7 @@
-+ import dev.thomasbuilds.spectre.ui.HelpScreen
-+ import dev.thomasbuilds.spectre.ui.PermissionsScreen
-+-import dev.thomasbuilds.spectre.ui.ReconScreen
-++import dev.thomasbuilds.spectre.ui.NexusReconScreen
-+ import dev.thomasbuilds.spectre.ui.SettingsScreen
-+@@ -116,7 +116,7 @@
-+           screen == Screen.RECON -> {
+diff --git a/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt b/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt
+--- a/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt
++++ b/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt
+@@ -31,7 +31,7 @@
+ import dev.thomasbuilds.spectre.ui.HelpScreen
+ import dev.thomasbuilds.spectre.ui.PermissionsScreen
+-import dev.thomasbuilds.spectre.ui.ReconScreen
++import dev.thomasbuilds.spectre.ui.NexusReconScreen
+ import dev.thomasbuilds.spectre.ui.SettingsScreen
+@@ -116,7 +116,7 @@
+           screen == Screen.RECON -> {
 +-            ReconScreen(
-++            NexusReconScreen(
-+               onBack = { screen = Screen.DASHBOARD }
++            NexusReconScreen(
+               onBack = { screen = Screen.DASHBOARD }
 +             )
 +
