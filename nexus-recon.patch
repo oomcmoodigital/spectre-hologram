@@ -44,8 +44,7 @@ diff --git a/app/src/main/java/dev/thomasbuilds/spectre/MainActivity.kt b/app/sr
  import dev.thomasbuilds.spectre.ui.SettingsScreen
 @@ -116,7 +116,7 @@
            screen == Screen.RECON -> {
-+-            ReconScreen(
+-            ReconScreen(
 +            NexusReconScreen(
                onBack = { screen = Screen.DASHBOARD }
-+             )
-+
+             )
